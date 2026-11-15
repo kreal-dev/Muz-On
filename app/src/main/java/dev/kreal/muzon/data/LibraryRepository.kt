@@ -57,6 +57,32 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
     /** The library as read, before the hearts set on this phone are laid over it. */
     private var base: Library? = null
 
+    /** From the last database read: "ms<file id>" of a phone file → the Mac song it turned out to be. */
+    private var deviceIds: Map<String, String> = emptyMap()
+
+    /**
+     * A heart or a playlist entry made while a song was known only by its file on the phone ("ms…")
+     * moves to the Mac song once the database has it; without this it would point at an id that no
+     * longer exists and the heart would vanish.
+     */
+    private fun adoptDeviceIds() {
+        val map = deviceIds
+        if (map.isEmpty()) return
+        val overrides = prefs.favoriteOverrides()
+        overrides.forEach { (id, on) ->
+            val mac = map[id] ?: return@forEach
+            if (mac !in overrides) prefs.setFavoriteOverride(mac, on)
+            prefs.setFavoriteOverride(id, null)
+        }
+        fun moved(ids: List<String>) = ids.map { map[it] ?: it }
+        val own = ownPlaylists()
+        if (own.any { pl -> pl.trackIds.any(map::containsKey) }) saveOwn(own.map { it.copy(trackIds = moved(it.trackIds).distinct()) })
+        val edits = playlistEdits()
+        if (edits.values.any { e -> e.tracks.orEmpty().any(map::containsKey) }) {
+            saveEdits(edits.mapValues { (_, e) -> e.tracks?.let { Edit(e.name, moved(it), e.deleted) } ?: e })
+        }
+    }
+
     // ---- Playlists made in the app, kept in its own folder beside the list of hearts.
 
     private val ownFile get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "playlists.json")
@@ -240,18 +266,52 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
     private fun fileName(playlist: Playlist) =
         if (playlist.id == FAVOURITES_ID) "Favourites.m3u8" else playlist.name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".m3u8"
 
+    /** Music/Playlists as [PlaylistFiles] sees it. */
+    private inner class PlaylistDocs(private val tree: Uri, private val dir: String) : PlaylistFiles.Store {
+        private val docs = children(tree, dir).associateBy { it.name }.toMutableMap()
+
+        private fun uri(id: String) = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+
+        override fun names(): Set<String> = docs.keys.toSet()
+
+        override fun read(name: String): String? = docs[name]?.let { doc ->
+            runCatching { context.contentResolver.openInputStream(uri(doc.id))!!.use { it.bufferedReader().readText() } }.getOrNull()
+        }
+
+        private fun nameOf(doc: Uri): String? =
+            context.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+        override fun write(name: String, text: String): Boolean {
+            return runCatching {
+                val id = docs[name]?.id ?: run {
+                    val made = DocumentsContract.createDocument(context.contentResolver, uri(dir), "audio/x-mpegurl", name) ?: return false
+                    // The folder gave the file another name, "Rock (1).m3u8": one with ours is there
+                    // after all, and it is not this app's. Nothing stays behind under a name not kept.
+                    if (nameOf(made)?.equals(name, true) == false) {
+                        DocumentsContract.deleteDocument(context.contentResolver, made)
+                        return false
+                    }
+                    DocumentsContract.getDocumentId(made)
+                }
+                context.contentResolver.openOutputStream(uri(id), "wt")!!.use { it.write(text.toByteArray()) }
+                true
+            }.onFailure { Log.w(TAG, "Cannot write $name", it) }.getOrDefault(false)
+        }
+
+        override fun delete(name: String) {
+            docs[name]?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri(it.id)) } }
+        }
+    }
+
     private fun writePlaylistFiles(library: Library) {
         val (tree, root) = writableTree() ?: return
         runCatching {
             val dir = playlistFolder(tree, root, create = true) ?: return
             val base = rootPath(root)
-            val existing = children(tree, dir).associateBy { it.name }
-            val written = mutableSetOf<String>()
-            for (playlist in library.playlists.filter { it.own || it.id == FAVOURITES_ID }) {
-                val name = fileName(playlist)
-                written += name
-                val text = buildString {
-                    append("#EXTM3U\n")
+            val lists = library.playlists.filter { it.own || it.id == FAVOURITES_ID }.map { playlist ->
+                fileName(playlist) to buildString {
+                    append(PlaylistFiles.header())
                     for (track in library.tracksOf(playlist)) {
                         val path = track.filePath ?: continue
                         append("#EXTINF:${track.durationMs / 1000},${track.artist} - ${track.title}\n")
@@ -259,22 +319,18 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
                         append(if (base != null && path.startsWith("$base/")) "../" + path.removePrefix("$base/") else path).append('\n')
                     }
                 }
-                val id = existing[name]?.id ?: DocumentsContract.createDocument(
-                    context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, dir), "audio/x-mpegurl", name,
-                )?.let(DocumentsContract::getDocumentId) ?: continue
-                context.contentResolver.openOutputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id), "wt")?.use { it.write(text.toByteArray()) }
             }
-            // A playlist deleted here takes its file along; files this app did not write stay.
-            for (gone in prefs.writtenPlaylistFiles() - written) {
-                existing[gone]?.let { DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, it.id)) }
-            }
-            prefs.setWrittenPlaylistFiles(written)
+            // Only files this app wrote are replaced or deleted; somebody else's with the same name
+            // stays, and the playlist goes beside it as "… (Muz On).m3u8".
+            prefs.setWrittenPlaylistFiles(PlaylistFiles.sync(PlaylistDocs(tree, dir), lists, prefs.writtenPlaylistFiles()))
         }.onFailure { Log.w(TAG, "Cannot write playlists", it) }
     }
 
     /**
      * After a fresh install the hearts and playlists come back from the files in Music/Playlists:
      * Favourites gives the hearts (when there is no Mac library), the other files the own playlists.
+     * A file counts as this app's from then on only when it carries the app's mark or every line of
+     * it was found on the phone; of any other, something would be lost by writing it anew.
      */
     private fun restorePlaylistFiles(read: Library) {
         val (tree, root) = treeRoot() ?: return
@@ -283,9 +339,10 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
             val dir = playlistFolder(tree, root, create = false) ?: return
             val base = rootPath(root) ?: return
             val byPath = read.tracks.mapNotNull { t -> t.filePath?.let { it to t.id } }.toMap()
-            fun ids(docId: String): List<String> {
-                val lines = context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, docId))!!.use { it.bufferedReader().readLines() }
-                return lines.map { it.trim().removePrefix("\uFEFF") }.filter { it.isNotEmpty() && !it.startsWith("#") }.mapNotNull { line ->
+            class Read(val name: String, val ids: List<String>, val marked: Boolean, val whole: Boolean)
+            fun read(doc: Doc): Read {
+                val text = context.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, doc.id))!!.use { it.bufferedReader().readText() }
+                val found = text.lines().map { it.trim().removePrefix("\uFEFF") }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { line ->
                     val path = when {
                         line.startsWith("/") -> line
                         line.startsWith("../") -> base + "/" + line.removePrefix("../")
@@ -293,17 +350,19 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
                     }
                     byPath[path]
                 }
+                return Read(doc.name, found.filterNotNull(), PlaylistFiles.isMarked(text), found.none { it == null })
             }
-            val files = children(tree, dir).filter { it.name.endsWith(".m3u8", true) || it.name.endsWith(".m3u", true) }
+            val files = children(tree, dir).filter { it.name.endsWith(".m3u8", true) || it.name.endsWith(".m3u", true) }.map(::read)
+            val (hearts, others) = files.partition { PlaylistFiles.isFavourites(it.name) }
             if (read.source != LibrarySource.MusicDatabase && prefs.favoriteOverrides().isEmpty()) {
-                files.firstOrNull { it.name.equals("Favourites.m3u8", true) }?.let { f -> ids(f.id).forEach { prefs.setFavoriteOverride(it, true) } }
+                hearts.forEach { f -> f.ids.forEach { prefs.setFavoriteOverride(it, true) } }
             }
             if (!ownFile.exists()) {
-                val restored = files.filterNot { it.name.equals("Favourites.m3u8", true) }.map { f ->
-                    Playlist("own-" + java.util.UUID.randomUUID(), f.name.substringBeforeLast('.'), ids(f.id).distinct(), hasExactOrder = true, own = true)
+                val restored = others.map { f ->
+                    Playlist("own-" + java.util.UUID.randomUUID(), PlaylistFiles.playlistName(f.name, f.marked), f.ids.distinct(), hasExactOrder = true, own = true)
                 }
                 if (restored.isNotEmpty()) saveOwn(restored)
-                prefs.setWrittenPlaylistFiles(files.map { it.name }.toSet())
+                prefs.setWrittenPlaylistFiles(files.filter { it.marked || it.whole }.map { it.name }.toSet())
             }
             prefs.restoredPlaylists = true
         }.onFailure { Log.w(TAG, "Cannot read playlists", it) }
@@ -442,12 +501,13 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
      * tools/sync-library.sh (tools/apply-changes.js applies it in Music):
      *
      *     {"version": 1,
-     *      "favourites": [{"id": "<persistent id>", "on": true}],
-     *      "playlists": [{"id": "own-…", "new": true, "name": "…", "tracks": ["<persistent id>", …]},
+     *      "favourites": [{"id": "<persistent id>", "on": true}, {"id": "ms…", "path": "<under Music/>", "on": true}],
+     *      "playlists": [{"id": "own-…", "new": true, "name": "…", "tracks": ["<persistent id>", "path:<under Music/>", …]},
      *                    {"id": "<persistent id>", "name": "…", "tracks": […]},
      *                    {"id": "<persistent id>", "deleted": true}]}
      *
-     * Songs that exist only on the phone (ids starting "ms") are left out: the Mac does not have them.
+     * A song the phone knows only by its file (id "ms…", not in the database the Mac sent yet) goes by
+     * its path under Music/, which is the same on the Mac: Music finds it there if it has the file.
      */
     private fun writeChanges(read: Library) {
         val dir = context.getExternalFilesDir(null) ?: return
@@ -457,10 +517,16 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
             file.delete()
             return
         }
-        fun onMac(ids: List<String>) = org.json.JSONArray(ids.filter { read.byId.containsKey(it) && !it.startsWith("ms") })
+        fun onMac(ids: List<String>) = org.json.JSONArray(ids.mapNotNull { id ->
+            val t = read.byId[id] ?: return@mapNotNull null
+            if (id.startsWith("ms")) t.sourcePath.takeIf { it.isNotEmpty() }?.let { "path:$it" } else id
+        })
         val favourites = org.json.JSONArray()
-        prefs.favoriteOverrides().filterKeys { read.byId.containsKey(it) }.forEach { (id, on) ->
-            favourites.put(org.json.JSONObject().put("id", id).put("on", on))
+        prefs.favoriteOverrides().forEach { (id, on) ->
+            val t = read.byId[id] ?: return@forEach
+            val o = org.json.JSONObject().put("id", id).put("on", on)
+            if (id.startsWith("ms")) o.put("path", t.sourcePath)
+            favourites.put(o)
         }
         val playlists = org.json.JSONArray()
         ownPlaylists().forEach { pl ->
@@ -566,6 +632,7 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
             library.prepare()
             loadedStamp = stamp
             base = library
+            if (library.source == LibrarySource.MusicDatabase) adoptDeviceIds()
             // A heart the Mac already took over needs no override any more.
             prefs.favoriteOverrides().forEach { (id, on) -> if (library.byId[id]?.favorite == on) prefs.setFavoriteOverride(id, null) }
             restorePlaylistFiles(library)
@@ -620,11 +687,11 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
             MusicDb.parse(context.contentResolver.openInputStream(db.db)!!.use { it.readBytes() })
         }
         val resolver = PathResolver(files.map { PathResolver.Entry(it.relative, it.title, it) })
-        val claimed = HashSet<Long>()
+        val claimed = HashMap<Long, String>()
         val fromMac = parsed.tracks.map { track ->
             val file = resolver.resolve(track.sourcePath, track.title)
             if (file == null) track else {
-                claimed += file.id
+                claimed.putIfAbsent(file.id, track.id)
                 track.copy(uri = file.uri, filePath = file.path)
             }
         }
@@ -632,8 +699,12 @@ class LibraryRepository(private val context: Context, private val prefs: Prefs) 
         // in the library too, read from their own tags, until the next sync brings them in properly.
         // A second copy of a song the Mac already has (another album, another format) is not a new song.
         fun same(t: Track) = Search.normalize(t.title) + "\u0000" + Search.normalize(t.shownArtist)
-        val known = parsed.tracks.mapTo(HashSet(), ::same)
-        val extra = files.filter { it.id !in claimed }.map(::deviceTrack).filter { same(it) !in known }
+        val known = HashMap<String, String>()
+        parsed.tracks.forEach { known.putIfAbsent(same(it), it.id) }
+        val unclaimed = files.filter { it.id !in claimed }.map(::deviceTrack)
+        val extra = unclaimed.filter { same(it) !in known }
+        // The id each phone file had while the Mac did not know it, and the Mac song it is now.
+        deviceIds = claimed.mapKeys { "ms${it.key}" } + unclaimed.mapNotNull { t -> known[same(t)]?.let { t.id to it } }
         if (extra.isNotEmpty()) Log.i(TAG, "${extra.size} songs on the phone are not in the Mac library")
         val tracks = fromMac + extra
         val order = db.order?.let { uri ->
