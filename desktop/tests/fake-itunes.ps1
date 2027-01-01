@@ -7,13 +7,13 @@ class Song { [string]$Id; $List
 class Songs { $List; $Library
     Songs($list) { $this.List = $list; $this | Add-Member ScriptProperty Count { $this.List.Songs.Count } }
     [object] Item([int]$n) { return $this.List.Songs[$n - 1] }
-    [object] ItemByPersistentID([int]$h, [int]$l) { $id = "{0:X8}{1:X8}" -f $h, $l; return $this.List.Songs | Where-Object { $_.Id -eq $id } | Select-Object -First 1 } }
+    [object] ItemByPersistentID([int]$h, [int]$l) { $id = "{0:X8}{1:X8}" -f $h, $l; foreach ($s in $this.List.Songs) { if ($s.Id -eq $id) { return $s } }; return $null } }
 class List { [string]$Id; [string]$Name; [bool]$Smart; $All; $Tracks; $Songs = [System.Collections.ArrayList]::new()
     List($id, $name, $all) { $this.Id = $id; $this.Name = $name; $this.All = $all; $this.Tracks = [Songs]::new($this) }
     [object] AddTrack($song) { $s = [Song]::new(); $s.Id = $song.Id; $s.List = $this; [void]$this.Songs.Add($s); return $s }
     [void] Delete() { [void]$this.All.Remove($this) } }
 class Lists { $All = [System.Collections.ArrayList]::new()
-    [object] ItemByPersistentID([int]$h, [int]$l) { $id = "{0:X8}{1:X8}" -f $h, $l; return $this.All | Where-Object { $_.Id -eq $id } | Select-Object -First 1 } }
+    [object] ItemByPersistentID([int]$h, [int]$l) { $id = "{0:X8}{1:X8}" -f $h, $l; foreach ($l2 in $this.All) { if ($l2.Id -eq $id) { return $l2 } }; return $null } }
 class App { $LibraryPlaylist; $LibrarySource
     [int] ITObjectPersistentIDHigh($o) { return [Convert]::ToInt32($o.Id.Substring(0, 8), 16) }
     [int] ITObjectPersistentIDLow($o) { return [Convert]::ToInt32($o.Id.Substring(8, 8), 16) }
