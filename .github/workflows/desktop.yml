@@ -4,10 +4,14 @@ name: Desktop
 
 on:
   push:
-    branches: [main, "desktop*"]
+    branches: ["desktop*"]
     paths: ["desktop/**", "tools/apply-changes.js", "tools/playlist-order.applescript", ".github/workflows/desktop.yml"]
     tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
