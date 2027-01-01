@@ -35,7 +35,7 @@ It also does something no other Android player does. It reads the library of **M
 - smart playlists that keep following the rules you set on the Mac;
 - the same artists, albums and favourites.
 
-Hearts and playlist changes made on the phone go back to Music on the Mac, or to iTunes on Windows: new playlists, songs added, removed or moved, names, deletions. The iTunes library of an older computer can be rebuilt from the same data.
+[Muz On Sync](#muz-on-sync-the-phone-and-the-computer-in-step), a desktop app for macOS, Windows and Linux, copies the songs and keeps both sides in step. Hearts and playlist changes made on the phone go back to Music on the Mac, playlist changes to iTunes on Windows: new playlists, songs added, removed or moved, names, deletions. The iTunes library of an older computer can be rebuilt from the same data.
 
 No account, no cloud, no ads, no analytics.
 
@@ -122,9 +122,62 @@ No account, no cloud, no ads, no analytics.
 - Ten launcher icons.
 - 14 languages: English, Russian, Ukrainian, German, French, Spanish, Portuguese (Brazil), Italian, Polish, Turkish, Dutch, Japanese, Korean, Chinese.
 
-## Your Mac library on the phone
+## Muz On Sync: the phone and the computer in step
 
-Music keeps its library in `~/Music/Music/Music Library.musiclibrary` on the Mac. With the phone connected over USB or Wi-Fi (adb), run:
+<p align="center">
+  <img src="docs/sync/main.webp" width="860" alt="Muz On Sync: on the left the songs, hearts and playlists that go to the phone, on the right the hearts that come back to the Mac">
+</p>
+
+A desktop app for macOS, Windows and Linux. Choose the phone, see what differs, uncheck what you do not want, press Apply.
+
+- **Songs, both ways.** New songs of the library go to the phone into the same folders; songs only the phone has can come to the computer and into the library. A song the phone already has in another format (FLAC instead of MP3) is recognised and not copied again.
+- **Hearts and playlists, both ways.** What you changed in Music shows on the phone; what you changed on the phone goes into Music. Three states are compared (the last sync, the computer, the phone), so a playlist changed on both sides keeps both edits.
+- **Phones over USB or Wi-Fi** (adb), with pairing by code and phones nearby found by themselves; or **any folder**: a memory card, a network drive, a folder another program syncs.
+- **Careful.** Nothing is deleted from the phone. A song is copied under a temporary name and appears only when it is whole; a broken connection or Stop leaves no half-files. Files on the phone are replaced only if you check them under "File changed". Before every sync the library is backed up, the last ten copies are kept.
+- History of every sync, light and dark, English and Russian.
+
+<table align="center">
+  <tr>
+    <td><img src="docs/sync/library.webp" alt="Hearts and playlists that will change on the phone, with the songs added to and removed from a playlist"></td>
+    <td><img src="docs/sync/dark.webp" alt="The same window in the dark theme, in Russian"></td>
+  </tr>
+</table>
+
+### Get it
+
+Download the archive for your system from [Releases](https://github.com/kreal-dev/Muz-On/releases/latest), unpack it and open Muz On Sync. The builds are not signed with a paid certificate, so the first start needs a confirmation: on macOS, System Settings → Privacy & Security → Open Anyway; on Windows, More info → Run anyway.
+
+If adb is not on the computer, the app offers to download it from Google. On the phone, turn on USB debugging or wireless debugging in Developer options; the app explains the steps.
+
+On the Mac, allow Muz On Sync to control Music when macOS asks: that is how hearts and playlists get into it.
+
+### What works where
+
+| | Music on the Mac | iTunes on Windows | Linux |
+|:--|:--|:--|:--|
+| Library it reads | `Library.musicdb` | the XML library | an XML library copied from iTunes or exported from Music, or none |
+| Songs to the phone and back | yes | yes | yes |
+| Hearts and playlists to the phone | yes | yes | yes |
+| Playlists from the phone | yes | yes | stay on the phone |
+| Hearts from the phone | yes | stay on the phone | stay on the phone |
+
+iTunes does not exist for Linux, so there the library is only read: choose the XML file in Settings, and the music folder if it is not `~/Music`. Windows paths inside it (`D:\Music\…`) are matched to the files by their folders and names. iTunes on Windows has no way for other programs to set a heart.
+
+In iTunes turn on Edit → Preferences → Advanced → "Share iTunes Library XML with other applications". Without any library the app compares the files of two folders.
+
+### From the source
+
+```bash
+cd desktop
+pip install -r requirements.txt
+python -m muzon_sync
+```
+
+`--browser` opens it in the browser instead of a window. `python build.py` builds the app for the system it runs on (`pip install pyinstaller pillow`), `python -m pytest tests` runs the tests. A version tag builds all three systems on GitHub (`.github/workflows/desktop.yml`).
+
+## Your Mac library on the phone, from the terminal
+
+The same sync without a window. Music keeps its library in `~/Music/Music/Music Library.musiclibrary` on the Mac. With the phone connected over USB or Wi-Fi (adb), run:
 
 ```bash
 tools/sync-library.sh
@@ -144,7 +197,7 @@ In Muz On, choose the `Music` folder once; Settings → Music library points it 
 
 A track is matched to its file on the phone by path, by name, or by its MP3/FLAC twin. The database format is undocumented and may change with an update of Music; if it cannot be read, Muz On falls back to the files on the phone.
 
-## iTunes on Windows
+## iTunes on Windows, from the terminal
 
 Muz On also reads the XML library iTunes writes (`iTunes Music Library.xml`; turn on Edit → Preferences → Advanced → "Share iTunes Library XML with other applications"). With adb on the PATH and the phone connected, double-click `tools\windows\sync-library.cmd`, or run:
 
@@ -204,6 +257,7 @@ Launcher icons are drawn on a Mac by `tools/icon/make_icons.m`; translations liv
 | `data/LibraryRepository.kt` | builds the library: hearts, own playlists, changes waiting for the computer, filters |
 | `playback/` | the Media3 service, queue and notification |
 | `ui/` | Compose screens, the player, themes |
+| `desktop/` | Muz On Sync, the desktop app: `engine.py` (compare and apply), `plan.py` (what differs), `phone.py`, `computer.py`, `web/` (the interface) |
 | `tools/` | library sync for the Mac (`sync-library.sh`, `apply-changes.js`) and Windows (`windows/`), playlist order, iTunes library, icons, translations |
 
 ## Licence

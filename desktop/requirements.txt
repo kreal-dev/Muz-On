@@ -1,0 +1,4 @@
+pywebview==6.2.1; sys_platform != "linux"
+pywebview[qt]==6.2.1; sys_platform == "linux"
+mutagen==1.48.1
+pyaes==1.6.1

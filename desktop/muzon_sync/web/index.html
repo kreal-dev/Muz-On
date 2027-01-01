@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muz On Sync</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside>
+  <header class="brand">
+    <svg viewBox="0 0 224 224" aria-hidden="true"><rect width="224" height="224" rx="52" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#A78BFF"/><stop offset="1" stop-color="#5B2FE0"/></linearGradient></defs><g fill="#fff"><rect x="60" y="86" width="17" height="52" rx="8.5"/><rect x="89" y="58" width="17" height="108" rx="8.5"/><rect x="118" y="75" width="17" height="75" rx="8.5"/><rect x="147" y="94" width="17" height="36" rx="8.5"/></g></svg>
+    <h1>Muz On <span>Sync</span></h1>
+  </header>
+  <div id="devices"></div>
+  <footer>
+    <button class="side" data-do="history"></button>
+    <button class="side" data-do="settings"></button>
+  </footer>
+</aside>
+<main>
+  <div id="view"></div>
+  <div id="bar" hidden></div>
+</main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

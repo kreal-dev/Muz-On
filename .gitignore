@@ -7,3 +7,6 @@ local.properties
 .kotlin/
 *.iml
 .DS_Store
+/desktop/dist/
+__pycache__/
+.pytest_cache/
