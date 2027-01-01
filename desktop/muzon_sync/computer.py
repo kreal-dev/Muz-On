@@ -92,7 +92,10 @@ class Computer:
         if not self.file:
             self.library = library.Library()
             return b""
-        raw = self.raw()
+        try:
+            raw = self.raw()
+        except PermissionError as e:
+            raise SyncError("no_media" if sys.platform == "darwin" else "library_format", e)
         try:
             self.library = self.parse(raw)
         except Exception as e:

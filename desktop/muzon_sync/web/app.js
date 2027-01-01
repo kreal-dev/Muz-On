@@ -209,6 +209,7 @@ function drawBar() {
   } else bar.hidden = true
 }
 let stopping = false
+let slowSince = 0 // when reading the library began: a question from macOS holds it up
 
 // ---- Other screens
 
@@ -235,7 +236,10 @@ function draw() {
   else if (job && !job.result && job.kind === 'compare') {
     const steps = S.computer.kind ? ['library', 'phone', 'phone_library', 'compare'] : ['phone', 'compare']
     const at = steps.indexOf(job.step)
-    put('#view', center('v', 'refresh', T('comparing', { name: esc(d?.name || '') }), '', `<div class="steps">${steps.map((s, n) => `<div class="${n === at ? 'now' : ''}"><span class="dot">${n < at ? icon('check') : '<i></i>'}</span>${T('step.' + s)}</div>`).join('')}</div>`))
+    if (job.step !== 'library') slowSince = 0
+    else if (!slowSince) slowSince = Date.now()
+    const asks = S.computer.platform === 'darwin' && slowSince && Date.now() - slowSince > 4000 ? `<p>${T('askMac')}</p>` : ''
+    put('#view', center('v', 'refresh', T('comparing', { name: esc(d?.name || '') }), '', `<div class="steps">${steps.map((s, n) => `<div class="${n === at ? 'now' : ''}"><span class="dot">${n < at ? icon('check') : '<i></i>'}</span>${T('step.' + s)}</div>`).join('')}</div>${asks}`))
   } else if (plan) drawPlan()
   else if (job && job.result === 'failed' && job.kind === 'compare' && job.device === device) put('#view', center('r', 'alert', T('error'), T('e.' + job.error), `${job.detail ? `<div class="detail">${esc(job.detail)}</div>` : ''}<div class="row2">${button('compare', T('retry'), true)}</div>`))
   else if (S.adb === 'no_adb' && !d) put('#view', center('v', 'phone', T('noAdb'), T('noAdbText'), `<div class="row2">${button('adb', T('getAdb'), true)}${button('add', T('addFolder'))}</div>`))
