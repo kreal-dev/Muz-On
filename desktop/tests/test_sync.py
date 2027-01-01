@@ -161,8 +161,6 @@ def test_read_only_library_keeps_phone_changes(world):
     (w.phone / "Band/A.mp3").write_bytes(b"x")
     phone_state(w, {A: ("A", "Band/A.mp3", False)}, [], {"favourites": [{"id": A, "on": True}]})
     e = w.engine()
-    if sys.platform == "win32":
-        pytest.skip("iTunes is there")
     p = compare(e, w)
     assert p["items"][0]["locked"] and not p["items"][0]["on"]
 
